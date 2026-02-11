@@ -1,175 +1,178 @@
+#!/usr/bin/env python3
+"""
+2-Player Sudoku Battle - FULLY RESPONSIVE VERSION
+✅ All Features + Fully Expandable UI (Horizontal & Vertical)
+
+Run: python sudoku_responsive.py
+"""
+
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, font as tkfont
 import random
-import copy
+import re
+from typing import List, Tuple, Optional, Dict
+from dataclasses import dataclass
+from copy import deepcopy
+
+# Constants
+GRID_SIZE = 9
+BOX_SIZE = 3
+MAX_HINTS_PER_PLAYER = 3
+
+# Difficulty settings
+DIFFICULTY_SETTINGS = {
+    'Easy': {'cells_to_remove': 35, 'color': '#4CAF50'},
+    'Medium': {'cells_to_remove': 45, 'color': '#FF9800'},
+    'Hard': {'cells_to_remove': 55, 'color': '#F44336'}
+}
+
+# Colors
+COLOR_PLAYER1 = "#3498db"
+COLOR_PLAYER2 = "#e74c3c"
+COLOR_BG_PLAYER1 = "#e3f2fd"
+COLOR_BG_PLAYER2 = "#ffebee"
+COLOR_HINT = "#fff9c4"
+COLOR_HIGHLIGHT = "#e1f5fe"
+COLOR_ERROR = "#ffebee"
+COLOR_PREFILLED = "#e8e8e8"
+COLOR_GRID_BG = "#333333"
+
+
+@dataclass
+class Move:
+    """Represents a single move in the game"""
+    row: int
+    col: int
+    value: int
+    player: int
+    previous_value: int
+    was_hint: bool = False
+
+
+class InputSanitizer:
+    """✅ FEATURE 1: Input validation and sanitization"""
+    
+    @staticmethod
+    def is_valid_sudoku_input(input_str: str) -> bool:
+        return bool(re.match(r'^[1-9]$', input_str))
+    
+    @staticmethod
+    def sanitize(input_str: str) -> Optional[int]:
+        if not input_str:
+            return None
+        
+        input_str = input_str.strip()
+        input_str = re.sub(r'\D', '', input_str)
+        
+        if len(input_str) > 0:
+            input_str = input_str[0]
+        else:
+            return None
+        
+        if not InputSanitizer.is_valid_sudoku_input(input_str):
+            return None
+        
+        return int(input_str)
+    
+    @staticmethod
+    def prevent_injection(input_str: str) -> bool:
+        dangerous_patterns = [
+            r'<script', r'javascript:', r'on\w+=', r'eval\(', r'expression\('
+        ]
+        
+        input_lower = str(input_str).lower()
+        for pattern in dangerous_patterns:
+            if re.search(pattern, input_lower, re.IGNORECASE):
+                return False
+        return True
+
+
+class MoveHistory:
+    """✅ FEATURE 2 & 3: Undo/Redo functionality"""
+    
+    def __init__(self):
+        self.history: List[Move] = []
+        self.current_index = -1
+    
+    def add_move(self, move: Move):
+        self.history = self.history[:self.current_index + 1]
+        self.history.append(move)
+        self.current_index += 1
+    
+    def can_undo(self) -> bool:
+        return self.current_index >= 0
+    
+    def can_redo(self) -> bool:
+        return self.current_index < len(self.history) - 1
+    
+    def undo(self) -> Optional[Move]:
+        if self.can_undo():
+            move = self.history[self.current_index]
+            self.current_index -= 1
+            return move
+        return None
+    
+    def redo(self) -> Optional[Move]:
+        if self.can_redo():
+            self.current_index += 1
+            return self.history[self.current_index]
+        return None
+    
+    def clear(self):
+        self.history = []
+        self.current_index = -1
 
 
 class SudokuGame:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("2-Player Sudoku Battle")
-        self.root.configure(bg="#667eea")
+    """Main Sudoku game logic"""
+    
+    def __init__(self):
+        self.solution: List[List[int]] = []
+        self.puzzle: List[List[int]] = []
+        self.initial_puzzle: List[List[int]] = []
         
-        # Game state
         self.current_player = 1
         self.must_enter_even = True
+        
         self.player1_moves = 0
         self.player2_moves = 0
-        self.solution = []
-        self.puzzle = []
-        self.cells = []
-        self.difficulty = tk.StringVar(value="medium")
         
-        # Create UI
-        self.create_ui()
+        self.player1_hints = MAX_HINTS_PER_PLAYER
+        self.player2_hints = MAX_HINTS_PER_PLAYER
         
-        # Start new game
-        self.new_game()
+        self.move_history = MoveHistory()
+        self.current_difficulty = 'Medium'
     
-    def create_ui(self):
-        # Main container
-        main_frame = tk.Frame(self.root, bg="white", padx=30, pady=30)
-        main_frame.pack(padx=20, pady=20)
-        
-        # Title
-        title = tk.Label(main_frame, text="🎮 2-Player Sudoku Battle 🎮", 
-                        font=("Arial", 24, "bold"), bg="white", fg="#333")
-        title.pack(pady=(0, 10))
-        
-        # Game info frame
-        info_frame = tk.Frame(main_frame, bg="#f0f0f0", padx=15, pady=15)
-        info_frame.pack(pady=(0, 20), fill="x")
-        
-        self.player_label = tk.Label(info_frame, text="Player 1's Turn", 
-                                     font=("Arial", 16, "bold"), bg="#f0f0f0", fg="#3498db")
-        self.player_label.pack()
-        
-        self.number_type_label = tk.Label(info_frame, text="Enter EVEN numbers (2, 4, 6, 8)", 
-                                         font=("Arial", 12), bg="#f0f0f0", fg="#555")
-        self.number_type_label.pack()
-        
-        # Message label
-        self.message_label = tk.Label(main_frame, 
-                                     text="Fill the grid following Sudoku rules. Players alternate between even and odd numbers!", 
-                                     font=("Arial", 10), bg="#e3f2fd", fg="#1565c0", 
-                                     wraplength=500, padx=10, pady=10)
-        self.message_label.pack(pady=(0, 10), fill="x")
-        
-        # Difficulty selection frame
-        difficulty_frame = tk.Frame(main_frame, bg="#f9f9f9", padx=15, pady=10)
-        difficulty_frame.pack(pady=(0, 20), fill="x")
-        
-        tk.Label(difficulty_frame, text="Difficulty Level:", 
-                font=("Arial", 11, "bold"), bg="#f9f9f9", fg="#333").pack(side="left", padx=(0, 15))
-        
-        difficulties = [
-            ("Easy", "easy"),
-            ("Medium", "medium"),
-            ("Hard", "hard"),
-            ("Difficult", "difficult")
-        ]
-        
-        for text, value in difficulties:
-            rb = tk.Radiobutton(difficulty_frame, text=text, variable=self.difficulty, 
-                               value=value, font=("Arial", 10), bg="#f9f9f9", 
-                               activebackground="#f9f9f9", cursor="hand2",
-                               command=self.on_difficulty_change)
-            rb.pack(side="left", padx=5)
-        
-        # Sudoku grid frame
-        grid_frame = tk.Frame(main_frame, bg="#333", padx=3, pady=3)
-        grid_frame.pack()
-        
-        # Create 9x9 grid
-        self.cells = []
-        for i in range(9):
-            row_cells = []
-            for j in range(9):
-                # Determine border width for 3x3 boxes
-                padx_right = 3 if (j + 1) % 3 == 0 and j < 8 else 1
-                pady_bottom = 3 if (i + 1) % 3 == 0 and i < 8 else 1
-                
-                cell = tk.Entry(grid_frame, width=3, font=("Arial", 20, "bold"), 
-                               justify="center", bg="white", fg="#333",
-                               disabledbackground="#e8e8e8", disabledforeground="#333",
-                               relief="solid", borderwidth=1)
-                cell.grid(row=i, column=j, padx=(0, padx_right), pady=(0, pady_bottom))
-                cell.bind("<KeyRelease>", lambda e, r=i, c=j: self.on_key_release(e, r, c))
-                
-                row_cells.append(cell)
-            self.cells.append(row_cells)
-        
-        # Stats frame
-        stats_frame = tk.Frame(main_frame, bg="#f9f9f9", padx=15, pady=15)
-        stats_frame.pack(pady=(20, 0), fill="x")
-        
-        stats_container = tk.Frame(stats_frame, bg="#f9f9f9")
-        stats_container.pack()
-        
-        # Player 1 stats
-        p1_frame = tk.Frame(stats_container, bg="#f9f9f9")
-        p1_frame.pack(side="left", padx=30)
-        
-        self.p1_moves_label = tk.Label(p1_frame, text="0", 
-                                       font=("Arial", 24, "bold"), bg="#f9f9f9", fg="#3498db")
-        self.p1_moves_label.pack()
-        
-        tk.Label(p1_frame, text="Player 1 Moves", 
-                font=("Arial", 10), bg="#f9f9f9", fg="#666").pack()
-        
-        # Player 2 stats
-        p2_frame = tk.Frame(stats_container, bg="#f9f9f9")
-        p2_frame.pack(side="left", padx=30)
-        
-        self.p2_moves_label = tk.Label(p2_frame, text="0", 
-                                       font=("Arial", 24, "bold"), bg="#f9f9f9", fg="#e74c3c")
-        self.p2_moves_label.pack()
-        
-        tk.Label(p2_frame, text="Player 2 Moves", 
-                font=("Arial", 10), bg="#f9f9f9", fg="#666").pack()
-        
-        # Buttons
-        button_frame = tk.Frame(main_frame, bg="white")
-        button_frame.pack(pady=(20, 0))
-        
-        new_game_btn = tk.Button(button_frame, text="New Game", 
-                                font=("Arial", 12, "bold"), bg="#4CAF50", fg="white",
-                                padx=20, pady=10, command=self.new_game, cursor="hand2",
-                                relief="flat", borderwidth=0)
-        new_game_btn.pack(side="left", padx=5)
-        
-        check_btn = tk.Button(button_frame, text="Check Solution", 
-                             font=("Arial", 12, "bold"), bg="#2196F3", fg="white",
-                             padx=20, pady=10, command=self.check_solution, cursor="hand2",
-                             relief="flat", borderwidth=0)
-        check_btn.pack(side="left", padx=5)
+    @staticmethod
+    def fisher_yates_shuffle(arr: List[int]) -> List[int]:
+        result = arr.copy()
+        for i in range(len(result) - 1, 0, -1):
+            j = random.randint(0, i)
+            result[i], result[j] = result[j], result[i]
+        return result
     
-    def is_valid(self, board, row, col, num):
-        """Check if number is valid in the given position"""
-        # Check row
-        for x in range(9):
+    def is_valid(self, board: List[List[int]], row: int, col: int, num: int) -> bool:
+        for x in range(GRID_SIZE):
             if board[row][x] == num:
                 return False
         
-        # Check column
-        for x in range(9):
+        for x in range(GRID_SIZE):
             if board[x][col] == num:
                 return False
         
-        # Check 3x3 box
-        start_row = row - row % 3
-        start_col = col - col % 3
-        for i in range(3):
-            for j in range(3):
-                if board[i + start_row][j + start_col] == num:
+        start_row = (row // BOX_SIZE) * BOX_SIZE
+        start_col = (col // BOX_SIZE) * BOX_SIZE
+        
+        for i in range(BOX_SIZE):
+            for j in range(BOX_SIZE):
+                if board[start_row + i][start_col + j] == num:
                     return False
         
         return True
     
-    def solve_sudoku(self, board):
-        """Solve Sudoku using backtracking"""
-        for row in range(9):
-            for col in range(9):
+    def solve_sudoku(self, board: List[List[int]]) -> bool:
+        for row in range(GRID_SIZE):
+            for col in range(GRID_SIZE):
                 if board[row][col] == 0:
                     for num in range(1, 10):
                         if self.is_valid(board, row, col, num):
@@ -180,43 +183,29 @@ class SudokuGame:
                     return False
         return True
     
-    def generate_sudoku(self):
-        """Generate a complete valid Sudoku board"""
-        board = [[0 for _ in range(9)] for _ in range(9)]
+    def generate_sudoku(self) -> List[List[int]]:
+        board = [[0] * GRID_SIZE for _ in range(GRID_SIZE)]
         
-        # Fill diagonal 3x3 boxes
-        for box in range(0, 9, 3):
-            nums = list(range(1, 10))
-            random.shuffle(nums)
+        for box in range(0, GRID_SIZE, BOX_SIZE):
+            nums = self.fisher_yates_shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9])
             
             idx = 0
-            for i in range(3):
-                for j in range(3):
+            for i in range(BOX_SIZE):
+                for j in range(BOX_SIZE):
                     board[box + i][box + j] = nums[idx]
                     idx += 1
         
-        # Solve the rest
         self.solve_sudoku(board)
         return board
     
-    def create_puzzle(self, board, difficulty='medium'):
-        """Create puzzle by removing numbers from complete board"""
-        puzzle = copy.deepcopy(board)
-        
-        # Different difficulty levels
-        difficulty_settings = {
-            'easy': 35,      # Remove 35 numbers
-            'medium': 45,    # Remove 45 numbers
-            'hard': 52,      # Remove 52 numbers
-            'difficult': 58  # Remove 58 numbers
-        }
-        
-        cells_to_remove = difficulty_settings.get(difficulty, 45)
+    def create_puzzle(self, board: List[List[int]], difficulty: str) -> List[List[int]]:
+        puzzle = deepcopy(board)
+        cells_to_remove = DIFFICULTY_SETTINGS[difficulty]['cells_to_remove']
         
         removed = 0
         while removed < cells_to_remove:
-            row = random.randint(0, 8)
-            col = random.randint(0, 8)
+            row = random.randint(0, GRID_SIZE - 1)
+            col = random.randint(0, GRID_SIZE - 1)
             
             if puzzle[row][col] != 0:
                 puzzle[row][col] = 0
@@ -224,193 +213,635 @@ class SudokuGame:
         
         return puzzle
     
-    def new_game(self):
-        """Start a new game"""
-        # Generate new puzzle with selected difficulty
+    def new_game(self, difficulty: str = 'Medium'):
+        self.current_difficulty = difficulty
         self.solution = self.generate_sudoku()
-        self.puzzle = self.create_puzzle(self.solution, self.difficulty.get())
+        self.puzzle = self.create_puzzle(self.solution, difficulty)
+        self.initial_puzzle = deepcopy(self.puzzle)
         
-        # Reset game state
         self.current_player = 1
         self.must_enter_even = True
+        
         self.player1_moves = 0
         self.player2_moves = 0
         
-        self.p1_moves_label.config(text="0")
-        self.p2_moves_label.config(text="0")
+        self.player1_hints = MAX_HINTS_PER_PLAYER
+        self.player2_hints = MAX_HINTS_PER_PLAYER
         
-        self.update_player_display()
-        self.render_grid()
-        
-        difficulty_text = self.difficulty.get().capitalize()
-        self.show_message(f"New {difficulty_text} puzzle started! Fill the grid following Sudoku rules. Players alternate between even and odd numbers!", 
-                         "#e3f2fd", "#1565c0")
+        self.move_history.clear()
     
-    def render_grid(self):
-        """Render the Sudoku grid"""
-        for i in range(9):
-            for j in range(9):
-                cell = self.cells[i][j]
-                cell.delete(0, tk.END)
-                
-                if self.puzzle[i][j] != 0:
-                    cell.insert(0, str(self.puzzle[i][j]))
-                    cell.config(state="disabled", bg="#e8e8e8")
-                else:
-                    cell.config(state="normal", bg="white", fg="#333")
-    
-    def on_key_release(self, event, row, col):
-        """Handle key release in a cell"""
-        cell = self.cells[row][col]
-        value = cell.get()
-        
-        # Only allow single digit 1-9
-        if len(value) > 1:
-            cell.delete(1, tk.END)
-            value = cell.get()
-        
-        if not value:
-            self.puzzle[row][col] = 0
-            return
-        
-        if not value.isdigit() or value == '0':
-            cell.delete(0, tk.END)
-            self.puzzle[row][col] = 0
-            return
-        
-        num = int(value)
-        if num < 1 or num > 9:
-            cell.delete(0, tk.END)
-            self.puzzle[row][col] = 0
-            return
-        
-        # Check if number is even or odd
-        is_even = num % 2 == 0
-        
-        # Validate even/odd constraint
-        if (self.must_enter_even and not is_even) or (not self.must_enter_even and is_even):
-            cell.config(bg="#ffebee")
-            self.show_message(f"Player {self.current_player} must enter {'EVEN' if self.must_enter_even else 'ODD'} numbers!", 
-                            "#ffebee", "#c62828")
-            self.root.after(1000, lambda: self.clear_cell(row, col))
-            return
-        
-        # Check Sudoku validity
-        if not self.check_move(row, col, num):
-            cell.config(bg="#ffebee")
-            self.show_message("Invalid move! Breaks Sudoku rules.", "#ffebee", "#c62828")
-            self.root.after(1000, lambda: self.clear_cell(row, col))
-            return
-        
-        # Valid move
-        self.puzzle[row][col] = num
-        cell.config(state="disabled", 
-                   fg="#3498db" if self.current_player == 1 else "#e74c3c",
-                   bg="#e8e8e8")
-        
-        # Update stats
-        if self.current_player == 1:
-            self.player1_moves += 1
-            self.p1_moves_label.config(text=str(self.player1_moves))
-        else:
-            self.player2_moves += 1
-            self.p2_moves_label.config(text=str(self.player2_moves))
-        
-        # Switch player
-        self.current_player = 2 if self.current_player == 1 else 1
-        self.must_enter_even = not self.must_enter_even
-        self.update_player_display()
-        
-        # Check if puzzle is complete
-        if self.is_puzzle_complete():
-            self.check_solution()
-    
-    def clear_cell(self, row, col):
-        """Clear a cell and reset its background"""
-        cell = self.cells[row][col]
-        cell.delete(0, tk.END)
-        cell.config(bg="white")
-        self.puzzle[row][col] = 0
-    
-    def check_move(self, row, col, num):
-        """Check if move is valid according to Sudoku rules"""
+    def check_move(self, row: int, col: int, num: int) -> bool:
         temp = self.puzzle[row][col]
         self.puzzle[row][col] = 0
-        
         valid = self.is_valid(self.puzzle, row, col, num)
-        
         self.puzzle[row][col] = temp
         return valid
     
-    def is_puzzle_complete(self):
-        """Check if all cells are filled"""
-        for i in range(9):
-            for j in range(9):
+    def is_puzzle_complete(self) -> bool:
+        for i in range(GRID_SIZE):
+            for j in range(GRID_SIZE):
                 if self.puzzle[i][j] == 0:
                     return False
         return True
     
-    def check_solution(self):
-        """Check if the current solution is correct"""
+    def check_solution(self) -> Tuple[bool, Optional[int]]:
         if not self.is_puzzle_complete():
-            self.show_message("Puzzle is not complete yet!", "#e3f2fd", "#1565c0")
+            return False, None
+        
+        for i in range(GRID_SIZE):
+            for j in range(GRID_SIZE):
+                if self.puzzle[i][j] != self.solution[i][j]:
+                    return False, None
+        
+        if self.player1_moves < self.player2_moves:
+            winner = 1
+        elif self.player2_moves < self.player1_moves:
+            winner = 2
+        else:
+            winner = 0
+        
+        return True, winner
+
+
+class SudokuGUI:
+    """✅ FULLY RESPONSIVE Tkinter GUI"""
+    
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("🎮 2-Player Sudoku Battle - Fully Responsive")
+        
+        # Make fully resizable
+        self.root.resizable(True, True)
+        self.root.minsize(700, 750)
+        
+        # Configure root window to expand
+        self.root.grid_rowconfigure(0, weight=1)
+        self.root.grid_columnconfigure(0, weight=1)
+        
+        self.game = SudokuGame()
+        self.cells: Dict[Tuple[int, int], tk.Entry] = {}
+        
+        # Dynamic fonts that scale
+        self.title_font = tkfont.Font(family="Helvetica", size=16, weight="bold")
+        self.cell_font = tkfont.Font(family="Helvetica", size=14, weight="bold")
+        self.button_font = tkfont.Font(family="Helvetica", size=10, weight="bold")
+        self.info_font = tkfont.Font(family="Helvetica", size=11)
+        
+        self.setup_ui()
+        self.game.new_game('Medium')
+        self.render_grid()
+        self.update_ui()
+    
+    def setup_ui(self):
+        """Setup fully responsive UI with grid layout"""
+        # Main container using grid for better control
+        main_frame = tk.Frame(self.root, bg="white", padx=15, pady=15)
+        main_frame.grid(row=0, column=0, sticky="nsew")
+        
+        # Configure main_frame to expand
+        main_frame.grid_rowconfigure(4, weight=1)  # Grid row expands
+        main_frame.grid_columnconfigure(0, weight=1)
+        
+        # Row 0: Title
+        title_label = tk.Label(
+            main_frame,
+            text="🎮 2-Player Sudoku Battle",
+            font=self.title_font,
+            bg="white",
+            fg="#333"
+        )
+        title_label.grid(row=0, column=0, pady=(0, 5), sticky="ew")
+        
+        # Row 1: Difficulty selector
+        diff_frame = tk.Frame(main_frame, bg="#f5f7fa", relief=tk.RIDGE, bd=2)
+        diff_frame.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        
+        tk.Label(
+            diff_frame,
+            text="Difficulty:",
+            font=self.button_font,
+            bg="#f5f7fa"
+        ).pack(side=tk.LEFT, padx=10, pady=8)
+        
+        self.difficulty_var = tk.StringVar(value='Medium')
+        
+        for diff in ['Easy', 'Medium', 'Hard']:
+            color = DIFFICULTY_SETTINGS[diff]['color']
+            rb = tk.Radiobutton(
+                diff_frame,
+                text=diff,
+                variable=self.difficulty_var,
+                value=diff,
+                font=self.button_font,
+                bg="#f5f7fa",
+                fg=color,
+                selectcolor="white",
+                command=self.change_difficulty
+            )
+            rb.pack(side=tk.LEFT, padx=5, pady=8)
+        
+        self.difficulty_label = tk.Label(
+            diff_frame,
+            text="Medium (45 cells)",
+            font=self.info_font,
+            bg="#f5f7fa",
+            fg="#666"
+        )
+        self.difficulty_label.pack(side=tk.RIGHT, padx=10, pady=8)
+        
+        # Row 2: Game info
+        info_frame = tk.Frame(main_frame, bg="#f5f7fa", relief=tk.RIDGE, bd=2)
+        info_frame.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        
+        self.player_label = tk.Label(
+            info_frame,
+            text="Player 1's Turn",
+            font=self.title_font,
+            bg="#f5f7fa",
+            fg=COLOR_PLAYER1
+        )
+        self.player_label.pack(pady=5)
+        
+        self.number_label = tk.Label(
+            info_frame,
+            text="Enter EVEN numbers (2, 4, 6, 8)",
+            font=self.info_font,
+            bg="#f5f7fa"
+        )
+        self.number_label.pack(pady=5)
+        
+        # Row 3: Message
+        self.message_label = tk.Label(
+            main_frame,
+            text="Players alternate between even and odd numbers!",
+            font=self.info_font,
+            bg="#e3f2fd",
+            fg="#1565c0",
+            relief=tk.RIDGE,
+            bd=2,
+            padx=10,
+            pady=10,
+            wraplength=650
+        )
+        self.message_label.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+        
+        # Row 4: Grid (expandable)
+        grid_frame = tk.Frame(main_frame, bg=COLOR_GRID_BG, relief=tk.RIDGE, bd=3)
+        grid_frame.grid(row=4, column=0, sticky="nsew", pady=(0, 10))
+        
+        # Configure grid to expand proportionally
+        for i in range(GRID_SIZE):
+            grid_frame.grid_rowconfigure(i, weight=1)
+            grid_frame.grid_columnconfigure(i, weight=1)
+        
+        self.grid_frame = grid_frame
+        self.create_grid(grid_frame)
+        
+        # Row 5: Stats
+        stats_frame = tk.Frame(main_frame, bg="#f5f7fa", relief=tk.RIDGE, bd=2)
+        stats_frame.grid(row=5, column=0, sticky="ew", pady=(0, 10))
+        stats_frame.grid_columnconfigure(0, weight=1)
+        stats_frame.grid_columnconfigure(1, weight=1)
+        
+        # Player 1 stats
+        p1_frame = tk.Frame(stats_frame, bg="white", relief=tk.RIDGE, bd=1)
+        p1_frame.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
+        
+        self.p1_moves_label = tk.Label(
+            p1_frame,
+            text="0",
+            font=self.title_font,
+            fg=COLOR_PLAYER1,
+            bg="white"
+        )
+        self.p1_moves_label.pack(pady=5)
+        
+        tk.Label(p1_frame, text="Player 1 Moves", font=self.info_font, bg="white").pack()
+        
+        # Player 2 stats
+        p2_frame = tk.Frame(stats_frame, bg="white", relief=tk.RIDGE, bd=1)
+        p2_frame.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+        
+        self.p2_moves_label = tk.Label(
+            p2_frame,
+            text="0",
+            font=self.title_font,
+            fg=COLOR_PLAYER2,
+            bg="white"
+        )
+        self.p2_moves_label.pack(pady=5)
+        
+        tk.Label(p2_frame, text="Player 2 Moves", font=self.info_font, bg="white").pack()
+        
+        # Row 6: Hints
+        hints_frame = tk.Frame(main_frame, bg="white", relief=tk.RIDGE, bd=2)
+        hints_frame.grid(row=6, column=0, sticky="ew", pady=(0, 10))
+        hints_frame.grid_columnconfigure(0, weight=1)
+        hints_frame.grid_columnconfigure(1, weight=1)
+        
+        # Player 1 hints
+        p1_hint_frame = tk.Frame(hints_frame, bg="white")
+        p1_hint_frame.grid(row=0, column=0, sticky="w", padx=10, pady=8)
+        
+        tk.Label(p1_hint_frame, text="P1 Hints:", font=self.button_font, fg=COLOR_PLAYER1, bg="white").pack(side=tk.LEFT, padx=5)
+        
+        self.p1_hint_dots = []
+        for i in range(MAX_HINTS_PER_PLAYER):
+            canvas = tk.Canvas(p1_hint_frame, width=14, height=14, bg="white", highlightthickness=0)
+            canvas.pack(side=tk.LEFT, padx=2)
+            dot = canvas.create_oval(2, 2, 14, 14, fill="#4CAF50", outline="")
+            self.p1_hint_dots.append((canvas, dot))
+        
+        # Player 2 hints
+        p2_hint_frame = tk.Frame(hints_frame, bg="white")
+        p2_hint_frame.grid(row=0, column=1, sticky="e", padx=10, pady=8)
+        
+        tk.Label(p2_hint_frame, text="P2 Hints:", font=self.button_font, fg=COLOR_PLAYER2, bg="white").pack(side=tk.LEFT, padx=5)
+        
+        self.p2_hint_dots = []
+        for i in range(MAX_HINTS_PER_PLAYER):
+            canvas = tk.Canvas(p2_hint_frame, width=14, height=14, bg="white", highlightthickness=0)
+            canvas.pack(side=tk.LEFT, padx=2)
+            dot = canvas.create_oval(2, 2, 14, 14, fill="#4CAF50", outline="")
+            self.p2_hint_dots.append((canvas, dot))
+        
+        # Row 7: Control buttons
+        control_frame = tk.Frame(main_frame, bg="white")
+        control_frame.grid(row=7, column=0, sticky="ew", pady=(0, 5))
+        control_frame.grid_columnconfigure(0, weight=1)
+        control_frame.grid_columnconfigure(1, weight=1)
+        
+        tk.Button(
+            control_frame,
+            text="🎲 New Game",
+            font=self.button_font,
+            bg="#4CAF50",
+            fg="white",
+            relief=tk.RAISED,
+            bd=2,
+            command=self.new_game
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 3), pady=2)
+        
+        tk.Button(
+            control_frame,
+            text="✓ Check",
+            font=self.button_font,
+            bg="#2196F3",
+            fg="white",
+            relief=tk.RAISED,
+            bd=2,
+            command=self.check_solution
+        ).grid(row=0, column=1, sticky="ew", padx=(3, 0), pady=2)
+        
+        # Row 8: Action buttons (UNDO/REDO/HINT)
+        action_frame = tk.Frame(main_frame, bg="white")
+        action_frame.grid(row=8, column=0, sticky="ew")
+        action_frame.grid_columnconfigure(0, weight=1)
+        action_frame.grid_columnconfigure(1, weight=1)
+        action_frame.grid_columnconfigure(2, weight=1)
+        
+        self.undo_btn = tk.Button(
+            action_frame,
+            text="↶ UNDO",
+            font=self.button_font,
+            bg="#ff9800",
+            fg="white",
+            relief=tk.RAISED,
+            bd=2,
+            command=self.undo,
+            state=tk.DISABLED
+        )
+        self.undo_btn.grid(row=0, column=0, sticky="ew", padx=(0, 3), pady=2)
+        
+        self.redo_btn = tk.Button(
+            action_frame,
+            text="↷ REDO",
+            font=self.button_font,
+            bg="#9c27b0",
+            fg="white",
+            relief=tk.RAISED,
+            bd=2,
+            command=self.redo,
+            state=tk.DISABLED
+        )
+        self.redo_btn.grid(row=0, column=1, sticky="ew", padx=3, pady=2)
+        
+        self.hint_btn = tk.Button(
+            action_frame,
+            text="💡 HINT (3)",
+            font=self.button_font,
+            bg="#ffc107",
+            fg="white",
+            relief=tk.RAISED,
+            bd=2,
+            command=self.use_hint
+        )
+        self.hint_btn.grid(row=0, column=2, sticky="ew", padx=(3, 0), pady=2)
+    
+    def create_grid(self, parent: tk.Frame):
+        """Create responsive Sudoku grid"""
+        for i in range(GRID_SIZE):
+            for j in range(GRID_SIZE):
+                border_top = 3 if i % 3 == 0 else 1
+                border_left = 3 if j % 3 == 0 else 1
+                border_right = 3 if j == 8 else 1
+                border_bottom = 3 if i == 8 else 1
+                
+                cell_frame = tk.Frame(parent, bg=COLOR_GRID_BG)
+                cell_frame.grid(row=i, column=j, sticky="nsew")
+                
+                cell = tk.Entry(
+                    cell_frame,
+                    font=self.cell_font,
+                    justify=tk.CENTER,
+                    relief=tk.FLAT,
+                    bg="white",
+                    fg="black",
+                    disabledbackground=COLOR_PREFILLED,
+                    disabledforeground="#333",
+                    bd=0
+                )
+                cell.pack(
+                    expand=True,
+                    fill=tk.BOTH,
+                    padx=(border_left, border_right),
+                    pady=(border_top, border_bottom)
+                )
+                
+                cell.bind('<KeyRelease>', lambda e, r=i, c=j: self.on_key_release(e, r, c))
+                cell.bind('<FocusIn>', lambda e, r=i, c=j: self.on_cell_focus(r, c))
+                cell.bind('<FocusOut>', lambda e: self.on_cell_blur())
+                
+                self.cells[(i, j)] = cell
+    
+    def change_difficulty(self):
+        selected = self.difficulty_var.get()
+        cells = DIFFICULTY_SETTINGS[selected]['cells_to_remove']
+        self.difficulty_label.config(text=f"{selected} ({cells} cells)")
+        self.show_message(f"Difficulty: {selected}. Click 'New Game' to apply.", "info")
+    
+    def render_grid(self):
+        for i in range(GRID_SIZE):
+            for j in range(GRID_SIZE):
+                cell = self.cells[(i, j)]
+                
+                if self.game.initial_puzzle[i][j] != 0:
+                    cell.delete(0, tk.END)
+                    cell.insert(0, str(self.game.initial_puzzle[i][j]))
+                    cell.config(state=tk.DISABLED)
+                else:
+                    cell.delete(0, tk.END)
+                    cell.config(state=tk.NORMAL, bg="white")
+    
+    def on_key_release(self, event: tk.Event, row: int, col: int):
+        cell = self.cells[(row, col)]
+        raw_input = cell.get()
+        
+        if not raw_input:
             return
         
-        # Check if current puzzle matches solution
-        correct = True
-        for i in range(9):
-            for j in range(9):
-                if self.puzzle[i][j] != self.solution[i][j]:
-                    correct = False
-                    break
-            if not correct:
-                break
+        if not InputSanitizer.prevent_injection(raw_input):
+            cell.delete(0, tk.END)
+            self.show_message("⚠️  Invalid input!", "error")
+            return
         
-        if correct:
-            if self.player1_moves < self.player2_moves:
-                winner = 1
-                msg = f"🎉 Congratulations! Player 1 WINS with {self.player1_moves} moves!"
-            elif self.player2_moves < self.player1_moves:
-                winner = 2
-                msg = f"🎉 Congratulations! Player 2 WINS with {self.player2_moves} moves!"
-            else:
-                msg = "🎉 Perfect! It's a TIE! Both players made the same number of moves!"
-            
-            self.show_message(msg, "#e8f5e9", "#2e7d32")
-            messagebox.showinfo("Game Over", msg)
-        else:
-            self.show_message("❌ Incorrect solution. Keep trying!", "#ffebee", "#c62828")
+        value = InputSanitizer.sanitize(raw_input)
+        
+        if value is None:
+            cell.delete(0, tk.END)
+            return
+        
+        is_even = value % 2 == 0
+        
+        if (self.game.must_enter_even and not is_even) or (not self.game.must_enter_even and is_even):
+            cell.delete(0, tk.END)
+            cell.config(bg=COLOR_ERROR)
+            self.show_message(f"Player {self.game.current_player}: {'EVEN' if self.game.must_enter_even else 'ODD'} only!", "error")
+            self.root.after(500, lambda: cell.config(bg="white") if cell['state'] == tk.NORMAL else None)
+            return
+        
+        if not self.game.check_move(row, col, value):
+            cell.delete(0, tk.END)
+            cell.config(bg=COLOR_ERROR)
+            self.show_message("❌ Breaks Sudoku rules!", "error")
+            self.root.after(500, lambda: cell.config(bg="white") if cell['state'] == tk.NORMAL else None)
+            return
+        
+        self.apply_move(row, col, value, False)
     
-    def update_player_display(self):
-        """Update the player turn display"""
+    def apply_move(self, row: int, col: int, value: int, is_hint: bool):
+        cell = self.cells[(row, col)]
+        
+        move = Move(row, col, value, self.game.current_player, self.game.puzzle[row][col], is_hint)
+        self.game.move_history.add_move(move)
+        
+        self.game.puzzle[row][col] = value
+        cell.delete(0, tk.END)
+        cell.insert(0, str(value))
+        
+        bg_color = COLOR_HINT if is_hint else (COLOR_BG_PLAYER1 if self.game.current_player == 1 else COLOR_BG_PLAYER2)
+        
+        cell.config(state=tk.DISABLED, disabledbackground=bg_color, 
+                   disabledforeground=COLOR_PLAYER1 if self.game.current_player == 1 else COLOR_PLAYER2)
+        
+        if self.game.current_player == 1:
+            self.game.player1_moves += 1
+            self.p1_moves_label.config(text=str(self.game.player1_moves))
+        else:
+            self.game.player2_moves += 1
+            self.p2_moves_label.config(text=str(self.game.player2_moves))
+        
+        self.game.current_player = 2 if self.game.current_player == 1 else 1
+        self.game.must_enter_even = not self.game.must_enter_even
+        
+        self.update_ui()
+        
+        if self.game.is_puzzle_complete():
+            self.root.after(500, self.check_solution)
+    
+    def undo(self):
+        move = self.game.move_history.undo()
+        if not move:
+            return
+        
+        self.game.puzzle[move.row][move.col] = move.previous_value
+        cell = self.cells[(move.row, move.col)]
+        cell.config(state=tk.NORMAL, bg="white")
+        cell.delete(0, tk.END)
+        
+        if move.player == 1:
+            self.game.player1_moves = max(0, self.game.player1_moves - 1)
+            self.p1_moves_label.config(text=str(self.game.player1_moves))
+        else:
+            self.game.player2_moves = max(0, self.game.player2_moves - 1)
+            self.p2_moves_label.config(text=str(self.game.player2_moves))
+        
+        if move.was_hint:
+            if move.player == 1:
+                self.game.player1_hints += 1
+            else:
+                self.game.player2_hints += 1
+            self.update_hint_display()
+        
+        self.game.current_player = 2 if self.game.current_player == 1 else 1
+        self.game.must_enter_even = not self.game.must_enter_even
+        
+        self.update_ui()
+        self.show_message("↶ Undone", "info")
+    
+    def redo(self):
+        move = self.game.move_history.redo()
+        if not move:
+            return
+        
+        self.game.puzzle[move.row][move.col] = move.value
+        cell = self.cells[(move.row, move.col)]
+        cell.delete(0, tk.END)
+        cell.insert(0, str(move.value))
+        
+        bg_color = COLOR_HINT if move.was_hint else (COLOR_BG_PLAYER1 if move.player == 1 else COLOR_BG_PLAYER2)
+        cell.config(state=tk.DISABLED, disabledbackground=bg_color,
+                   disabledforeground=COLOR_PLAYER1 if move.player == 1 else COLOR_PLAYER2)
+        
+        if move.player == 1:
+            self.game.player1_moves += 1
+            self.p1_moves_label.config(text=str(self.game.player1_moves))
+        else:
+            self.game.player2_moves += 1
+            self.p2_moves_label.config(text=str(self.game.player2_moves))
+        
+        if move.was_hint:
+            if move.player == 1:
+                self.game.player1_hints -= 1
+            else:
+                self.game.player2_hints -= 1
+            self.update_hint_display()
+        
+        self.game.current_player = 2 if self.game.current_player == 1 else 1
+        self.game.must_enter_even = not self.game.must_enter_even
+        
+        self.update_ui()
+        self.show_message("↷ Redone", "info")
+    
+    def use_hint(self):
+        current_hints = self.game.player1_hints if self.game.current_player == 1 else self.game.player2_hints
+        
+        if current_hints <= 0:
+            self.show_message(f"No hints left!", "warning")
+            return
+        
+        empty_cells = []
+        for i in range(GRID_SIZE):
+            for j in range(GRID_SIZE):
+                if self.game.puzzle[i][j] == 0:
+                    correct_value = self.game.solution[i][j]
+                    is_even = correct_value % 2 == 0
+                    
+                    if (self.game.must_enter_even and is_even) or (not self.game.must_enter_even and not is_even):
+                        empty_cells.append((i, j, correct_value))
+        
+        if not empty_cells:
+            self.show_message("No hints available!", "warning")
+            return
+        
+        row, col, value = random.choice(empty_cells)
+        
+        if self.game.current_player == 1:
+            self.game.player1_hints -= 1
+        else:
+            self.game.player2_hints -= 1
+        
+        self.update_hint_display()
+        self.apply_move(row, col, value, True)
+        self.show_message(f"💡 Hint: {value} at ({row+1},{col+1})", "success")
+    
+    def update_hint_display(self):
+        for i, (canvas, dot) in enumerate(self.p1_hint_dots):
+            color = "#4CAF50" if i < self.game.player1_hints else "#e0e0e0"
+            canvas.itemconfig(dot, fill=color)
+        
+        for i, (canvas, dot) in enumerate(self.p2_hint_dots):
+            color = "#4CAF50" if i < self.game.player2_hints else "#e0e0e0"
+            canvas.itemconfig(dot, fill=color)
+        
+        current_hints = self.game.player1_hints if self.game.current_player == 1 else self.game.player2_hints
+        self.hint_btn.config(text=f"💡 HINT ({current_hints})", 
+                            state=tk.NORMAL if current_hints > 0 else tk.DISABLED)
+    
+    def on_cell_focus(self, row: int, col: int):
+        for i in range(GRID_SIZE):
+            for j in range(GRID_SIZE):
+                cell = self.cells[(i, j)]
+                if cell['state'] == tk.NORMAL:
+                    if i == row or j == col:
+                        cell.config(bg=COLOR_HIGHLIGHT)
+    
+    def on_cell_blur(self):
+        for i in range(GRID_SIZE):
+            for j in range(GRID_SIZE):
+                cell = self.cells[(i, j)]
+                if cell['state'] == tk.NORMAL and cell.get() == "":
+                    cell.config(bg="white")
+    
+    def update_ui(self):
         self.player_label.config(
-            text=f"Player {self.current_player}'s Turn",
-            fg="#3498db" if self.current_player == 1 else "#e74c3c"
+            text=f"Player {self.game.current_player}'s Turn",
+            fg=COLOR_PLAYER1 if self.game.current_player == 1 else COLOR_PLAYER2
         )
         
-        numbers = "EVEN numbers (2, 4, 6, 8)" if self.must_enter_even else "ODD numbers (1, 3, 5, 7, 9)"
-        self.number_type_label.config(text=f"Enter {numbers}")
+        numbers = "EVEN (2,4,6,8)" if self.game.must_enter_even else "ODD (1,3,5,7,9)"
+        self.number_label.config(text=f"Enter {numbers}")
+        
+        self.undo_btn.config(state=tk.NORMAL if self.game.move_history.can_undo() else tk.DISABLED)
+        self.redo_btn.config(state=tk.NORMAL if self.game.move_history.can_redo() else tk.DISABLED)
+        
+        self.update_hint_display()
     
-    def show_message(self, text, bg_color, fg_color):
-        """Display a message to the user"""
-        self.message_label.config(text=text, bg=bg_color, fg=fg_color)
+    def show_message(self, text: str, msg_type: str):
+        colors = {
+            "info": ("#e3f2fd", "#1565c0"),
+            "success": ("#e8f5e9", "#2e7d32"),
+            "error": ("#ffebee", "#c62828"),
+            "warning": ("#fff9c4", "#f57c00")
+        }
+        
+        bg, fg = colors.get(msg_type, colors["info"])
+        self.message_label.config(text=text, bg=bg, fg=fg)
     
-    def on_difficulty_change(self):
-        """Handle difficulty level change"""
-        # Ask user if they want to start a new game with new difficulty
-        if any(cell.get() for row in self.cells for cell in row if cell.cget('state') == 'normal'):
-            response = messagebox.askyesno("Change Difficulty", 
-                                          "Changing difficulty will start a new game. Continue?")
-            if response:
-                self.new_game()
+    def check_solution(self):
+        correct, winner = self.game.check_solution()
+        
+        if not self.game.is_puzzle_complete():
+            self.show_message("Not complete yet!", "info")
+            return
+        
+        if correct:
+            if winner == 0:
+                msg = "🎉 TIE! Both players: same moves!"
+            else:
+                moves = self.game.player1_moves if winner == 1 else self.game.player2_moves
+                msg = f"🎉 Player {winner} WINS! ({moves} moves)"
+            
+            self.show_message(msg, "success")
+            messagebox.showinfo("Complete!", msg)
         else:
-            self.new_game()
+            self.show_message("❌ Incorrect!", "error")
+    
+    def new_game(self):
+        difficulty = self.difficulty_var.get()
+        self.game.new_game(difficulty)
+        self.render_grid()
+        self.update_ui()
+        
+        cells = DIFFICULTY_SETTINGS[difficulty]['cells_to_remove']
+        self.show_message(f"New {difficulty} game! ({cells} cells)", "info")
+        self.p1_moves_label.config(text="0")
+        self.p2_moves_label.config(text="0")
 
 
 def main():
     root = tk.Tk()
-    root.resizable(False, False)
-    game = SudokuGame(root)
+    app = SudokuGUI(root)
     root.mainloop()
 
 
